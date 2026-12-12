@@ -23,15 +23,12 @@ Any format can have extra spaces between components, or leading/trailing spaces 
 Open questions about this rule are in docs/decisions.md. Don't guess the answers in code.
 
 ## How to run checks
-Planned: PHP 8.3 and Composer installed locally. **Not set up yet:** PHP isn't installed and there's no composer.json.
+PHP 8.3 (NTS, via winget) and Composer 2 are installed for the current user. If `php` isn't found, the shell's PATH is stale: see known-issues.md, Environment.
 
-Once set up:
 - `composer install` installs PHPUnit and the autoloader
 - `vendor/bin/phpunit` runs all tests
 - `vendor/bin/phpunit --filter testName` runs one test
 - `php -l path/to/file.php` checks a file's syntax
-
-Until then, a "Done when:" check can't run PHP. Use a check that can be seen (a file exists, a grep finds a line), or make the setup itself the task.
 
 ## Rules
 
@@ -56,6 +53,8 @@ Read: the files to read first
 Done when: a check that can be run or seen, e.g. a command and its expected output
 ```
 
+Base each "Done when:" check on something you've confirmed (a path you listed, a command you ran), not on how you expect a tool to behave.
+
 The reviewer can't run git. Paste the diff into its brief, or save it to a file and give the path.
 
 ### Checking work
@@ -76,6 +75,8 @@ gateway-tools/
 ├── NameNormalizer.php               App\NameNormalizer: parses and normalizes names
 ├── suffixes.php                     suffix list (never loaded today, see known-issues)
 ├── SampleUsage.php                  demo script (doesn't run)
+├── composer.json / composer.lock    PHPUnit ^12; autoload App\ → root, Tests\ → tests/
+├── phpunit.xml                      runs tests/
 ├── Interfaces/
 │   └── NormalizerInterface.php      interface that NameNormalizer implements
 ├── Exception/
