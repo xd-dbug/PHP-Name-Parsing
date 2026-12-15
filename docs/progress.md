@@ -10,6 +10,7 @@ Newest session first.
 - Checked on PHP 8.3.37 in Docker: `vendor/bin/phpunit` passes (112 tests) and `SampleUsage.php` exits 0.
 - Updated CLAUDE.md to match (reflect, approved by the user).
 - Pushed the branch `fix/name-normalizer` and opened PR #2.
+- Added `.github/workflows/tests.yml`: GitHub Actions runs PHPUnit and the demo on PHP 8.3 for every PR and every push to main.
 
 ### Next
 1. Confirm how several suffixes should be written (`Estate of, Jr`).
