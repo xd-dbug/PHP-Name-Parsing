@@ -9,7 +9,7 @@ Newest session first.
 - Rewrote the tests around the name rule, and rewrote `SampleUsage.php` so it runs.
 - Checked on PHP 8.3.37 in Docker: `vendor/bin/phpunit` passes (112 tests) and `SampleUsage.php` exits 0.
 - Updated CLAUDE.md to match (reflect, approved by the user).
-- Committed on the branch `fix/name-normalizer`, not pushed.
+- Pushed the branch `fix/name-normalizer` and opened PR #2.
 
 ### Next
 1. Confirm how several suffixes should be written (`Estate of, Jr`).
