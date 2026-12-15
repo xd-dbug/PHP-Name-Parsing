@@ -2,6 +2,21 @@
 
 Newest session first.
 
+## 2026-12-15: name normalizer works
+- The user answered four open questions: "estate of", field or word, professional titles, client format. See decisions.md.
+- Rewrote `NameNormalizer.php` to the name rule. The caller passes a `ClientFormat` (new enum) to `normalize()` and `normalizeBatch()`. `suffixes.php` is now loaded and is the only suffix list.
+- Fixed every blocker, parsing bug and suffix bug that was in known-issues.md. A bad row no longer stops a batch.
+- Rewrote the tests around the name rule, and rewrote `SampleUsage.php` so it runs.
+- Checked on PHP 8.3.37 in Docker: `vendor/bin/phpunit` passes (112 tests) and `SampleUsage.php` exits 0.
+- Updated CLAUDE.md to match (reflect, approved by the user).
+- Pushed the branch `fix/name-normalizer` and opened PR #2.
+- Added `.github/workflows/tests.yml`: GitHub Actions runs PHPUnit and the demo on PHP 8.3 for every PR and every push to main.
+
+### Next
+1. Confirm how several suffixes should be written (`Estate of, Jr`).
+2. Find out which PHP version production runs, then add `php` and `ext-mbstring` requirements to composer.json.
+3. Get sample address data from each client, then design address normalization.
+
 ## 2026-12-11 (session 2): local PHP setup
 - Installed PHP 8.3.37 (NTS, via winget) and Composer 2.11.4 (official installer, signature checked) for the current user. Both are on the user PATH. php.ini enables curl, fileinfo, mbstring, openssl, zip.
 - Added composer.json (PHPUnit ^12, PSR-4 `App\` → repo root, `Tests\` → tests/), composer.lock, phpunit.xml and .gitignore.
@@ -10,9 +25,7 @@ Newest session first.
 - No PHP code changed. Nothing committed.
 
 ### Next
-1. Answer the open questions in decisions.md.
-2. Fix the blockers in known-issues.md so the class and the test file load. Start with the array-key compile errors, since nothing runs until they're gone.
-3. Rewrite the tests around the name rule in CLAUDE.md, then fix the parsing.
+Replaced by the 2026-12-15 list. All three items were done that session, apart from the open questions on addresses and PHP version.
 
 ## 2026-12-11
 - Reviewed the code against the name normalization issue (client formats, extra spaces, suffixes). Findings are in known-issues.md. They came from reading the code; nothing has been run yet.

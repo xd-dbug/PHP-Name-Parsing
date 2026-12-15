@@ -2,43 +2,33 @@
 
 namespace App\Interfaces;
 
+use App\ClientFormat;
+use App\Exception\ParsingException;
+
 /**
- * Name Normalizer Interface
- * 
- * Defines the contract for normalizing name formats from different clients.
+ * Normalizes client name data into first name, middle name, last name and suffix.
  */
 interface NormalizerInterface
 {
     /**
-     * Normalize a name input to standard format.
-     * 
-     * @param string $input The raw name input (any format)
-     * @return array Normalized result with first, middle, last name and suffix
-     * @throws ParsingException If normalization fails
+     * Normalize one name.
+     *
+     * @param string|array $input A string for SingleField and Delimiter, an array of fields for SplitField
+     * @param ClientFormat $format The layout the client uses
+     * @return array{first_name: ?string, middle_name: null, last_name: ?string, suffix: ?string}
+     * @throws ParsingException If the input is empty, has the wrong type for the format, or isn't valid UTF-8
      */
-    public function normalize(string $input): array;
-    
+    public function normalize(string|array $input, ClientFormat $format): array;
+
     /**
-     * Normalize multiple names at once (batch processing).
-     * 
-     * @param array $inputs Array of raw name inputs
-     * @return array Array of normalized results
-     * @throws ParsingException If any normalization fails
+     * Normalize the rows of one client's file. A bad row never stops the batch.
+     *
+     * Each result has 'original_index' (the caller's array key) and 'success', then
+     * 'data' on success, or 'error' and 'input_data' on failure.
+     *
+     * @param array $inputs Rows, in the given format
+     * @param ClientFormat $format The layout the client uses
+     * @return array<int, array<string, mixed>>
      */
-    public function normalizeBatch(array $inputs): array;
-    
-    /**
-     * Detect the format type of a name input.
-     * 
-     * @param string $input The raw name input
-     * @return string Format type: 'single_field', 'split_field', or 'delimiter'
-     */
-    public function detectFormat(string $input): string;
-    
-    /**
-     * Get version information.
-     * 
-     * @return array Version details
-     */
-    public function getVersion(): array;
+    public function normalizeBatch(array $inputs, ClientFormat $format): array;
 }
