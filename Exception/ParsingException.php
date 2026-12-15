@@ -13,8 +13,6 @@ class ParsingException extends \RuntimeException
         private string $errorType = 'parsing'
     ) {
         parent::__construct($message);
-        
-        $this->code = \Exception::CUSTOM;
     }
     
     /**

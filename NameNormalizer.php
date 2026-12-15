@@ -6,410 +6,239 @@ use App\Exception\ParsingException;
 use App\Interfaces\NormalizerInterface;
 
 /**
- * Name Normalizer
- * 
- * Handles normalization of inconsistent name formats from multiple clients.
- * Supports three input formats:
- * 1. Single field: "john a smith"
- * 2. Split fields: ["john", "a", "smith"]
- * 3. Delimiter format: "#john#a#smith#"
- * 
- * Also handles suffixes (Jr, Sr, III, Estate of, etc.)
+ * Normalizes names from the three client formats (see ClientFormat) using the name rule in CLAUDE.md.
  */
 class NameNormalizer implements NormalizerInterface
 {
+    /** @var list<array{name: string, words: list<string>, compound: bool}> longest first */
     private array $suffixes;
-    private string $delimiter = '#';
-    
+
     public function __construct()
     {
-        $configPath = dirname(dirname(__DIR__)) . '/config/suffixes.php';
-        
-        if (file_exists($configPath)) {
-            $this->suffixes = require $configPath;
-        } else {
-            // Default suffix list if config not found
-            $this->suffixes = $this->getDefaultSuffixes();
-        }
+        $this->suffixes = $this->loadSuffixes(require __DIR__ . '/suffixes.php');
     }
-    
-    /**
-     * Normalize a name input to standard format.
-     */
-    public function normalize(string $input): array
+
+    public function normalize(string|array $input, ClientFormat $format): array
     {
-        try {
-            $inputData = [
-                'raw_input' => $input,
-                'original_length' => strlen($input),
-                'format_detected' => null
-            ];
-            
-            // Clean whitespace
-            $cleanedInput = $this->trimWhitespace($input);
-            
-            if (empty($cleanedInput)) {
-                throw new ParsingException(
-                    'Empty input provided for normalization',
-                    ['error_type' => 'empty_input']
-                );
-            }
-            
-            // Detect format type
-            $parts = $this->detectFormat($input, $cleanedInput);
-            $inputData['format_detected'] = $this->getFormatType();
-            
-            // Extract suffix first (before splitting)
-        } catch (\Exception $e) {
+        $components = $this->toComponents($input, $format);
+        if ($components === []) {
             throw new ParsingException(
-                'Normalization failed: ' . $e->getMessage(),
-                ['error_type' => $e->getCode() ?? 'unknown']
+                'Empty input provided for normalization',
+                ['input' => $input],
+                'empty_input'
             );
         }
-        
+
+        [$components, $suffixes] = $this->extractSuffixes($components);
+
+        $last = array_pop($components);
+
         return [
-            'first_name' => $normalized['first_name'] ?? null,
-            'middle_name' => $normalized['middle_name'] ?? null,
-            'last_name' => $normalized['last_name'] ?? null,
-            'suffix' => $normalized['suffix'] ?? null,
+            'first_name' => $this->nullIfBlank(implode(' ', $components)),
+            'middle_name' => null,
+            'last_name' => $last,
+            'suffix' => $suffixes === [] ? null : implode(', ', $suffixes),
         ];
     }
-    
-    /**
-     * Normalize multiple names at once (batch processing).
-     */
-    public function normalizeBatch(array $inputs): array
+
+    public function normalizeBatch(array $inputs, ClientFormat $format): array
     {
         $results = [];
-        
+
         foreach ($inputs as $index => $input) {
             try {
-                if (is_string($input)) {
-                    $normalized = $this->normalize($input);
-                    $results[] = [
-                        'original_index' => $index,
-                        'success' => true,
-                        'data' => $normalized
-                    ];
-                } else {
-                    throw new \InvalidArgumentException(
-                        'Batch input must contain only strings'
+                if (!is_string($input) && !is_array($input)) {
+                    throw new ParsingException(
+                        'Row must be a string or an array, got ' . get_debug_type($input),
+                        ['input' => $input],
+                        'invalid_type'
                     );
                 }
+                $results[] = [
+                    'original_index' => $index,
+                    'success' => true,
+                    'data' => $this->normalize($input, $format),
+                ];
             } catch (ParsingException $e) {
                 $results[] = [
                     'original_index' => $index,
                     'success' => false,
                     'error' => $e->getMessage(),
-                    'input_data' => $e->getInputData()
-                ];
-            } catch (\Exception $e) {
-                $results[] = [
-                    'original_index' => $index,
-                    'success' => false,
-                    'error' => 'Normalization failed: ' . $e->getMessage()
+                    'input_data' => $e->getInputData(),
                 ];
             }
         }
-        
+
         return $results;
     }
-    
+
     /**
-     * Detect the format type of a name input.
+     * Turn the raw input into components, each a list of words. Blank components are dropped.
+     *
+     * @return list<list<string>>
      */
-    public function detectFormat(string $input): string
+    private function toComponents(string|array $input, ClientFormat $format): array
     {
-        $cleanedInput = trim($input);
-        
-        // Check for delimiter format (Client 3)
-        if (str_contains($cleanedInput, '#')) {
-            return 'delimiter';
+        $fail = fn(string $message, string $type) => new ParsingException($message, ['input' => $input], $type);
+
+        if ($format === ClientFormat::SplitField) {
+            if (!is_array($input)) {
+                throw $fail('Split-field input must be an array of fields', 'invalid_type');
+            }
+            $pieces = [];
+            foreach ($input as $field) {
+                if ($field === null) {
+                    continue;
+                }
+                if (!is_string($field)) {
+                    throw $fail('Every field must be a string or null, got ' . get_debug_type($field), 'invalid_field');
+                }
+                $pieces[] = $this->decode($field) ?? throw $fail('Input is not valid UTF-8', 'invalid_encoding');
+            }
+            return $this->wordLists($pieces);
         }
-        
-        // Count fields based on space separators
-        $fields = preg_split('/\s+/', $cleanedInput);
-        $fieldCount = count(array_filter($fields));
-        
-        // Check internal structure of single field (Client 1)
-        if ($fieldCount === 1) {
-            $singleField = $fields[0];
-            $innerParts = explode(' ', trim($singleField));
-            
-            if (count($innerParts) >= 2 && str_contains($singleField, ' ')) {
-                return 'single_field'; // Client 1 style: "john a smith"
+
+        if (!is_string($input)) {
+            throw $fail('This format needs a string, not an array', 'invalid_type');
+        }
+        $text = $this->decode($input) ?? throw $fail('Input is not valid UTF-8', 'invalid_encoding');
+
+        if ($format === ClientFormat::SingleField) {
+            return array_map(fn(string $word) => [$word], $this->words($text));
+        }
+
+        if ($this->words($text) !== [] && !str_contains($text, '#')) {
+            throw $fail("Delimiter input must contain '#'", 'missing_delimiter');
+        }
+        return $this->wordLists(explode('#', $text));
+    }
+
+    /** Returns null for invalid UTF-8. Strips a leading BOM. */
+    private function decode(string $text): ?string
+    {
+        if (!mb_check_encoding($text, 'UTF-8')) {
+            return null;
+        }
+        return str_starts_with($text, "\u{FEFF}") ? substr($text, 3) : $text;
+    }
+
+    /**
+     * Split on whitespace. Words that are only commas ("smith , jr") are dropped.
+     *
+     * @return list<string>
+     */
+    private function words(string $text): array
+    {
+        // The /u flag makes \s match non-breaking spaces too.
+        $words = preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
+        return array_values(array_filter($words, fn(string $word) => trim($word, ',') !== ''));
+    }
+
+    /**
+     * @param list<string> $pieces
+     * @return list<list<string>>
+     */
+    private function wordLists(array $pieces): array
+    {
+        return array_values(array_filter(array_map($this->words(...), $pieces)));
+    }
+
+    /**
+     * Remove suffixes from the words of the whole name, whichever components they sit in.
+     *
+     * @param list<list<string>> $components
+     * @return array{0: list<string>, 1: list<string>} remaining components, and suffixes in input order
+     */
+    private function extractSuffixes(array $components): array
+    {
+        $tokens = [];
+        foreach ($components as $componentIndex => $words) {
+            foreach ($words as $word) {
+                // 'position' is the original order, used to order the suffixes by where they appeared.
+                $tokens[] = [
+                    'component' => $componentIndex,
+                    'word' => $word,
+                    'key' => $this->key($word),
+                    'position' => count($tokens),
+                ];
             }
         }
-        
-        // Multiple fields with no obvious delimiters = split fields (Client 2)
-        return 'split_field';
-    }
-    
-    /**
-     * Get the detected format type from current state.
-     */
-    private function getFormatType(): string
-    {
-        if (!isset($this->lastFormat)) {
-            $cleanedInput = trim($this->currentInput);
-            return $this->detectFormat($this->currentInput);
-        }
-        
-        return $this->lastFormat;
-    }
-    
-    /**
-     * Check if input matches delimiter-based format with multiple parts.
-     */
-    private function isDelimiterFormat(string $input): bool
-    {
-        $parts = explode('#', trim($input));
-        $cleanParts = array_filter(array_map('trim', $parts), fn($p) => !empty($p));
-        
-        return count($cleanParts) >= 3;
-    }
-    
-    /**
-     * Check if input appears to be single field format.
-     */
-    private function isSingleFieldFormat(string $name): bool
-    {
-        // Has spaces but no delimiters like # or comma
-        return str_contains($name, ' ') && 
-               !str_contains($name, '#') && 
-               !str_contains($name, ',');
-    }
-    
-    /**
-     * Check if input is already split into individual fields.
-     */
-    private function isSplitFieldFormat(string $input): bool
-    {
-        // Count number of space-separated fields
-        $fields = preg_split('/\s+/', trim($input));
-        $fieldCount = count(array_filter($fields, fn($f) => !empty(trim($f))));
-        
-        return ($fieldCount <= 4 && 
-               !str_contains($input, '#') && 
-               !str_contains($input, ','));
-    }
-    
-    /**
-     * Check if string ends with suffix (case-insensitive).
-     */
-    private function endsWithSuffix(array $parts, string $suffix): bool
-    {
-        $cleanParts = array_map('trim', $parts);
-        $lastPart = end($cleanParts);
-        
-        // Normalize both to title case for comparison
-        $normalizedSuffix = $this->normalizeSuffixCase($suffix);
-        $lastPartNormalized = str_title($lastPart);
-        
-        return str_starts_with(strtoupper($lastPart), strtoupper($suffix));
-    }
-    
-    /**
-     * Check if string contains a suffix anywhere (for compound suffixes).
-     */
-    private function containsSuffix(string $str, string $suffix): bool
-    {
-        $normalizedStr = str_replace([' ', '\t', '\n'], '', $str);
-        $normalizedSuffix = str_replace([' ', '\t', '\n'], '', $suffix);
-        
-        return str_contains($normalizedStr, strtoupper($suffix));
-    }
-    
-    /**
-     * Extract suffix from name parts.
-     */
-    private function extractSuffix(array $parts): array
-    {
-        $cleanParts = array_map('trim', $parts);
-        $originalCount = count($parts);
-        $cleanedParts = array_filter($cleanParts, fn($p) => !empty($p));
-        $filteredCount = count($cleanedParts);
-        
-        $suffixMatch = null;
-        $remainingParts = $cleanedParts;
-        
-        // Check for short suffixes first (most common case: at end of last name)
-        if ($originalCount > 0 && $filteredCount >= 2) {
-            foreach ($this->suffixes['short'] as $suffix) {
-                $lastPart = end($cleanedParts);
-                
-                // Common pattern: "smith jr" -> last part is "Jr" or "jr"
-                $lastPartLower = strtolower($lastPart);
-                $suffixLower = strtolower($suffix);
-                
-                if (str_contains($lastPartLower, $suffixLower) || 
-                    str_ends_with(strtolower($lastPart), strtolower($suffix))) {
-                    $suffixMatch = ucfirst($suffix);
-                    $remainingParts = array_slice($cleanedParts, 0, -1);
-                    break;
+
+        $found = [];
+        $removedFromEnd = false;
+
+        do {
+            $matched = false;
+            foreach ($this->suffixes as $suffix) {
+                $length = count($suffix['words']);
+                $starts = $suffix['compound'] ? [0] : [];
+                $atEnd = count($tokens) - $length;
+                foreach ([$atEnd, ...$starts] as $offset) {
+                    if ($offset < 0 || !$this->matchesAt($tokens, $offset, $suffix['words'])) {
+                        continue;
+                    }
+                    $found[$tokens[$offset]['position']] = $suffix['name'];
+                    $removedFromEnd = $removedFromEnd || $offset === $atEnd;
+                    array_splice($tokens, $offset, $length);
+                    $matched = true;
+                    break 2;
                 }
             }
+        } while ($matched && $tokens !== []);
+
+        $remaining = [];
+        foreach ($tokens as $token) {
+            $remaining[$token['component']][] = $token['word'];
         }
-        
-        // If no short suffix found, check for compound suffixes at start
-        if (!$suffixMatch && count($remainingParts) >= 2) {
-            foreach ($this->suffixes['compound'] as $suffix) {
-                if (str_starts_with(implode(' ', $remainingParts), strtoupper($suffix))) {
-                    $suffixMatch = $suffix;
-                    // Remove the suffix from remaining parts
-                    $prefixLength = strlen($suffix) + 1; // +1 for space
-                    $tempString = implode(' ', $remainingParts);
-                    
-                    if (str_starts_with($tempString, strtoupper($suffix) . ' ')) {
-                        $remainingParts = preg_split('/\s+/', substr($tempString, $prefixLength));
-                        $remainingParts = array_filter($remainingParts, fn($p) => !empty($p));
-                    }
-                    break;
-                }
+        $remaining = array_map(fn(array $words) => implode(' ', $words), array_values($remaining));
+
+        // "smith, jr" leaves "smith,"
+        if ($removedFromEnd && $remaining !== []) {
+            $remaining[] = rtrim(array_pop($remaining), ',');
+        }
+
+        ksort($found);
+        return [$remaining, array_values($found)];
+    }
+
+    private function matchesAt(array $tokens, int $offset, array $words): bool
+    {
+        foreach ($words as $i => $word) {
+            if (($tokens[$offset + $i]['key'] ?? null) !== $word) {
+                return false;
             }
         }
-        
-        return [
-            'suffix' => $suffixMatch ?? null,
-            'parts' => $remainingParts
-        ];
+        return true;
     }
-    
-    /**
-     * Split name parts based on format type.
-     */
-    private function splitNameParts(array $parts, string $formatType): array
+
+    /** Compare form of a word: lower case, no periods, no trailing comma, curly apostrophe as straight. */
+    private function key(string $word): string
     {
-        $normalized = [
-            'first_name' => null,
-            'middle_name' => null,
-            'last_name' => null
-        ];
-        
-        $cleanedParts = array_map('trim', $parts);
-        $cleanedParts = array_filter($cleanedParts, fn($p) => !empty($p));
-        
-        if (empty($cleanedParts)) {
-            return $normalized;
+        $word = str_replace(['’', '.'], ["'", ''], $word);
+        return mb_strtolower(rtrim($word, ','));
+    }
+
+    /**
+     * Flatten suffixes.php into match entries, longest first. When two entries compare equal, the first wins.
+     *
+     * @return list<array{name: string, words: list<string>, compound: bool}>
+     */
+    private function loadSuffixes(array $config): array
+    {
+        $entries = [];
+        foreach (['short' => false, 'compound' => true] as $group => $compound) {
+            foreach ($config[$group] as $name) {
+                $words = array_map($this->key(...), $this->words($name));
+                $entries[implode(' ', $words)] ??= ['name' => $name, 'words' => $words, 'compound' => $compound];
+            }
         }
-        
-        $partCount = count($cleanedParts);
-        
-        switch ($formatType) {
-            case 'single_field':
-                // Format: "john a smith" with spaces inside one field
-                $tempString = implode(' ', $parts);
-                $innerParts = explode(' ', trim($tempString));
-                $innerParts = array_filter(array_map('trim', $innerParts), fn($p) => !empty($p));
-                
-                if (count($innerParts) >= 2) {
-                    $normalized['first_name'] = reset($innerParts);
-                    $normalized['last_name'] = end($innerParts);
-                    if (count($innerParts) > 2) {
-                        $middleParts = array_slice($innerParts, 1, -1);
-                        $normalized['middle_name'] = count($middleParts) > 1 
-                            ? implode(' ', $middleParts) 
-                            : reset($middleParts);
-                    }
-                } else if (count($innerParts) === 2) {
-                    // Only first and last
-                    $normalized['first_name'] = $innerParts[0];
-                    $normalized['last_name'] = $innerParts[1];
-                }
-                break;
-                
-            case 'split_field':
-                // Format: ["john", "a", "smith"] as separate fields
-                if ($partCount === 3) {
-                    $normalized['first_name'] = $cleanedParts[0];
-                    $normalized['middle_name'] = $cleanedParts[1];
-                    $normalized['last_name'] = $cleanedParts[2];
-                } elseif ($partCount === 2) {
-                    $normalized['first_name'] = $cleanedParts[0];
-                    $normalized['last_name'] = $cleanedParts[1];
-                } elseif ($partCount >= 4) {
-                    $normalized['first_name'] = $cleanedParts[0];
-                    $normalized['last_name'] = end($cleanedParts);
-                    if (count($cleanedParts) > 2) {
-                        $middleParts = array_slice($cleanedParts, 1, -1);
-                        $normalized['middle_name'] = implode(' ', $middleParts);
-                    }
-                }
-                break;
-                
-            case 'delimiter':
-                // Format: "#john#a#smith#" or "#john#smith#"
-                if (count($cleanedParts) >= 3) {
-                    $normalized['first_name'] = $cleanedParts[0];
-                    $normalized['middle_name'] = $cleanedParts[1];
-                    $normalized['last_name'] = end($cleanedParts);
-                } elseif (count($cleanedParts) === 2) {
-                    $normalized['first_name'] = $cleanedParts[0];
-                    $normalized['last_name'] = $cleanedParts[1];
-                }
-                break;
-        }
-        
-        return $normalized;
+        $entries = array_values($entries);
+        usort($entries, fn(array $a, array $b) => count($b['words']) <=> count($a['words']));
+        return $entries;
     }
-    
-    /**
-     * Clean and trim whitespace from string.
-     */
-    private function trimWhitespace(string $str): string
+
+    private function nullIfBlank(string $text): ?string
     {
-        return preg_replace('/\s+/', ' ', trim($str));
-    }
-    
-    /**
-     * Normalize suffix case for comparison (Title Case).
-     */
-    private function normalizeSuffixCase(string $suffix): string
-    {
-        // Convert to title case: "JR" -> "Jr", "III" -> "III", etc.
-        if (preg_match('/^[a-z]+/', $suffix, $matches)) {
-            return $this->titleCase($matches[0]) . strtoupper(substr($suffix, strlen($matches[0])));
-        }
-        return $suffix;
-    }
-    
-    /**
-     * Title case conversion helper.
-     */
-    private function titleCase(string $str): string
-    {
-        return ucwords(strtolower($str));
-    }
-    
-    /**
-     * Create empty result structure.
-     */
-    private function createEmptyResult(): array
-    {
-        return [
-            'first_name' => null,
-            'middle_name' => null,
-            'last_name' => null,
-            'suffix' => null
-        ];
-    }
-    
-    /**
-     * Get default suffix configuration if external config not available.
-     */
-    private function getDefaultSuffixes(): array
-    {
-        return [
-            'short' => [
-                'Jr', 'Sr', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X',
-                'Junior', 'Senior', 'Jr.', 'Sr.',
-                'Md', 'PharmD', 'DDS', 'DC', 'EdD'
-            ],
-            'compound' => [
-                'Estate of', 'Deceased', 'Living Trust of',
-                'Trustee of', 'Beneficiary of', 'Guardianship of',
-                'Dec\'d', 'Decd', 'Died', 'Late'
-            ]
-        ];
+        return $text === '' ? null : $text;
     }
 }

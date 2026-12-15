@@ -3,7 +3,7 @@
 ## What this project is
 PHP code that normalizes names and property addresses in data files from different clients. Each client lays out its files differently, so the data is normalized after it arrives.
 
-- **Names:** the code exists (`NameNormalizer.php`) but doesn't run yet. See docs/known-issues.md.
+- **Names:** `NameNormalizer.php` works for all three client formats.
 - **Addresses:** not started. The client address formats aren't documented yet.
 
 ### Name formats
@@ -13,7 +13,7 @@ PHP code that normalizes names and property addresses in data files from differe
 
 Any format can have extra spaces between components, or leading/trailing spaces around them.
 
-### Name rule (the target, not what the code does today)
+### Name rule
 1. Find a suffix from the set list (`jr`, `sr`, `iii`, `estate of`, …) and put it in the suffix field.
 2. The component just before the suffix is the last name. With no suffix, the last component is the last name.
 3. Everything else goes in first name, joined by single spaces. Middle name stays blank.
@@ -23,7 +23,7 @@ Any format can have extra spaces between components, or leading/trailing spaces 
 Open questions about this rule are in docs/decisions.md. Don't guess the answers in code.
 
 ## How to run checks
-PHP 8.3 (NTS, via winget) and Composer 2 are installed for the current user. If `php` isn't found, the shell's PATH is stale: see known-issues.md, Environment.
+PHP 8.3 (NTS, via winget) and Composer 2 are installed for the current user. If `php` isn't found, the shell's PATH is stale: see known-issues.md, Environment. On the Linux machine, run PHP through Docker: see known-issues.md, Environment.
 
 - `composer install` installs PHPUnit and the autoloader
 - `vendor/bin/phpunit` runs all tests
@@ -33,6 +33,8 @@ PHP 8.3 (NTS, via winget) and Composer 2 are installed for the current user. If 
 ## Rules
 
 ### Roles
+Start Claude Code inside this repo, or the workers won't load.
+
 You (the main session) are the orchestrator. You plan, write briefs and check results. Don't do bulk work yourself when a worker can do it.
 
 Pick the worker by how hard the job is. Quick, clearly defined work goes to Haiku. Work that needs judgment goes to Sonnet.
@@ -73,8 +75,9 @@ The reviewer can't run git. Paste the diff into its brief, or save it to a file 
 gateway-tools/
 ├── CLAUDE.md                        this file
 ├── NameNormalizer.php               App\NameNormalizer: parses and normalizes names
-├── suffixes.php                     suffix list (never loaded today, see known-issues)
-├── SampleUsage.php                  demo script (doesn't run)
+├── ClientFormat.php                 App\ClientFormat: enum of the three client formats
+├── suffixes.php                     suffix list
+├── SampleUsage.php                  demo script
 ├── composer.json / composer.lock    PHPUnit ^12; autoload App\ → root, Tests\ → tests/
 ├── phpunit.xml                      runs tests/
 ├── Interfaces/
@@ -82,7 +85,7 @@ gateway-tools/
 ├── Exception/
 │   └── ParsingException.php         exception thrown on bad input
 ├── tests/
-│   └── NameNormalizerTest.php       PHPUnit tests (some expect the wrong rule)
+│   └── NameNormalizerTest.php       PHPUnit tests
 ├── docs/
 │   ├── progress.md                  what's done and what's next, per session
 │   ├── decisions.md                 decisions with reasons, plus open questions

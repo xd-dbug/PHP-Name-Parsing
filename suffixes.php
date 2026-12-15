@@ -36,17 +36,6 @@ return [
         'Beneficiary of', 'Guardianship of',
         
         // Death-related terms
-        "Dec'd", "Decd", 'Died', 'Late'
+        "Dec'd", "Decd", 'Died', 'Late', 'Deceased',
     ],
-    
-    /**
-     * Numeric patterns for detection
-     */
-    'numeric_patterns' => [
-        // Pure numeric string (1+, 2-, or multi-digit)
-        '#^\d+$#',
-        
-        # Roman numeral only strings (I-V, II-IX, X, etc.)
-        '#^([IVX]+)$#'
-    ]
 ];
