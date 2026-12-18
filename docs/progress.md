@@ -2,6 +2,10 @@
 
 Newest session first.
 
+## 2026-12-18: README
+- Added README.md: install, the three client formats, the name rule, errors, batch use, known limits and tests. Example outputs were copied from a real run of `SampleUsage.php`.
+- No code changed. I didn't run PHPUnit this session.
+
 ## 2026-12-15: name normalizer works
 - The user answered four open questions: "estate of", field or word, professional titles, client format. See decisions.md.
 - Rewrote `NameNormalizer.php` to the name rule. The caller passes a `ClientFormat` (new enum) to `normalize()` and `normalizeBatch()`. `suffixes.php` is now loaded and is the only suffix list.
